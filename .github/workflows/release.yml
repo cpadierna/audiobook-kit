@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14          # Apple Silicon
+    runs-on: macos-15          # Apple Silicon (pinned; macos-latest moves between versions)
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -38,5 +38,5 @@ jobs:
           files: dist/*.dmg
           generate_release_notes: true
           body: |
-            **Download `AudiobookKit-${{ github.ref_name }}.dmg` below** (Apple Silicon Macs, macOS 14 Sonoma or later).
+            **Download `AudiobookKit-${{ github.ref_name }}.dmg` below** (Apple Silicon Macs, macOS 15 Sequoia or later).
             Open it, drag Audiobook Kit to Applications, then see the README for the one-time "Open Anyway" step.

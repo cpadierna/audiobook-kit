@@ -12,7 +12,7 @@ A Mac app that turns your audiobook files into one clean, chaptered `.m4b` for A
 - **Batch mode**: queue every new book and let it run overnight.
 - **Read-along**: listen with the EPUB's text highlighted and following along.
 
-Apple Silicon Macs (M1 or newer), macOS 14 Sonoma or later. Use it with audiobooks you own.
+Apple Silicon Macs (M1 or newer), macOS 15 Sequoia or later. Use it with audiobooks you own.
 
 ## Install
 
