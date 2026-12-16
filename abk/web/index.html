@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audiobook Kit</title>
+<link rel="stylesheet" href="/web/style.css">
+<script defer src="/web/app.js"></script>
+<script defer src="/web/alpine.min.js"></script>
+</head>
+<body x-data="kit" x-init="init()" :class="{ 'is-dragging': false }">
+
+<!-- ============ Sidebar ============ -->
+<aside class="side">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" class="brand-mark" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14z" opacity=".55"/></svg>
+    <span>Audiobook Kit</span>
+  </div>
+
+  <div class="side-head">
+    <span>Inbox</span>
+    <button class="link" @click="reveal(state.inbox)" title="Open the Inbox folder in Finder">Open folder</button>
+  </div>
+  <button class="btn batch-btn" x-show="newCount > 1" @click="batchOpen = true">
+    Process all new <span class="pill" x-text="newCount"></span>
+  </button>
+  <nav class="book-list">
+    <template x-for="b in state.books" :key="b.id">
+      <button class="book-row" :class="{ active: current && current.id === b.id }" @click="openBook(b.id)">
+        <span class="book-name" x-text="b.meta?.title || b.name"></span>
+        <span class="book-sub">
+          <span class="dot" :class="'s-' + b.status"></span>
+          <span x-text="statusLabel(b)"></span>
+        </span>
+        <template x-if="b.progress && b.progress.frac !== null">
+          <span class="mini-bar"><span :style="`width:${(b.progress.frac||0)*100}%`"></span></span>
+        </template>
+      </button>
+    </template>
+    <p class="empty" x-show="state.books.length === 0">
+      Nothing here yet. Drop a book's folder (MP3s or an M4B, plus its EPUB if you have it) into
+      <button class="link" @click="reveal(state.inbox)">Inbox</button>.
+    </p>
+  </nav>
+
+  <div class="side-head" x-show="state.library.length">
+    <span>Library</span>
+    <button class="link" @click="reveal(state.root + '/Library')">Open folder</button>
+  </div>
+  <nav class="lib-list">
+    <template x-for="f in state.library" :key="f.name">
+      <button class="lib-row" :class="{ active: lib && lib.name === f.name }" @click="openLib(f.name)" :title="f.name">
+        <span x-text="f.name.replace(/\.m4b$/i, '')"></span>
+        <span class="muted"><span x-show="f.readalong" title="Has read-along">📖 </span><span x-text="mb(f.size)"></span></span>
+      </button>
+    </template>
+  </nav>
+</aside>
+
+<!-- ============ Main ============ -->
+<main class="main">
+
+  <!-- Welcome -->
+  <section class="welcome" x-show="!current && !lib">
+    <h1>Drop a book in the Inbox</h1>
+    <ol class="steps">
+      <li><b>Make a folder for the book</b> in <code x-text="state.inbox"></code> and put its MP3s or M4B in it. Add the EPUB too if you have it, since it makes chapter detection much more accurate.</li>
+      <li><b>Pick it on the left</b>, check the title and author, and choose how to find chapters.</li>
+      <li><b>Review the chapters it found</b>, fix anything flagged, then click Finish. The book goes to Library and opens in Books.</li>
+    </ol>
+    <button class="btn" @click="reveal(state.inbox)">Open Inbox in Finder</button>
+  </section>
+
+  <template x-if="current">
+  <section class="book">
+    <header class="book-head">
+      <div>
+        <h1 x-text="current.meta.title || current.name"></h1>
+        <p class="muted">
+          <span x-text="current.files + (current.files === 1 ? ' audio file' : ' audio files')"></span>
+          <span x-show="current.duration"> · <span x-text="hms(current.duration)"></span></span>
+          · <span x-text="current.epub ? 'EPUB found' : 'no EPUB'"></span>
+        </p>
+      </div>
+      <div class="head-actions" x-show="current.status === 'review' || current.status === 'error'">
+        <button class="btn ghost" @click="redo()">Start over</button>
+      </div>
+    </header>
+
+    <!-- ---- Setup ---- -->
+    <div class="card" x-show="current.status === 'new' || current.status === 'error'">
+      <div class="err" x-show="current.status === 'error'">
+        <b>Something went wrong.</b>
+        <pre x-text="current.error"></pre>
+      </div>
+
+      <div class="grid3">
+        <label>Title <input x-model="current.meta.title"></label>
+        <label>Author <input x-model="current.meta.author"></label>
+        <label>Narrator <input x-model="current.meta.narrator" placeholder="optional"></label>
+      </div>
+
+      <h3>How should it find chapters?</h3>
+      <div class="modes">
+        <label class="mode" :class="{ on: setup.mode === 'smart', off: !state.whisper }">
+          <input type="radio" value="smart" x-model="setup.mode" :disabled="!state.whisper">
+          <span class="mode-title">Smart <span class="tag">on-device</span></span>
+          <span class="mode-desc">Listens to a few seconds after every pause using speech recognition on your Mac, and matches it against the EPUB if there is one. Free, works offline, takes a few minutes.</span>
+          <span class="mode-desc warn" x-show="!state.whisper">Whisper isn't installed. Run the installer again.</span>
+        </label>
+        <label class="mode" :class="{ on: setup.mode === 'fast' }">
+          <input type="radio" value="fast" x-model="setup.mode">
+          <span class="mode-title">Fast <span class="tag">no AI</span></span>
+          <span class="mode-desc">Uses pause lengths only. Takes about a minute. Works well when you know the chapter count, but expect a few spots to check.</span>
+        </label>
+        <label class="mode" :class="{ on: setup.mode === 'audible' }">
+          <input type="radio" value="audible" x-model="setup.mode">
+          <span class="mode-title">Online lookup <span class="tag">Audible</span></span>
+          <span class="mode-desc">Uses Audible's chapter list for the same book, lined up against the pauses in your file. The most exact option when your copy matches an Audible edition. Needs internet.</span>
+        </label>
+        <label class="mode" :class="{ on: setup.mode === 'tracks', off: !current.existing_chapters }">
+          <input type="radio" value="tracks" x-model="setup.mode" :disabled="!current.existing_chapters">
+          <span class="mode-title">Keep existing</span>
+          <span class="mode-desc" x-text="current.existing_chapters
+              ? `Use the ${current.existing_chapters} chapters already in the file (or one per audio file). You can still edit them.`
+              : 'This book has no chapters of its own yet.'"></span>
+        </label>
+      </div>
+
+      <div class="lookup" x-show="setup.mode === 'audible'">
+        <div class="lookup-search">
+          <input x-model="look.title" placeholder="Title" @keydown.enter="searchAudible()">
+          <input x-model="look.author" placeholder="Author" @keydown.enter="searchAudible()">
+          <button class="btn" @click="searchAudible()" :disabled="look.busy" x-text="look.busy ? 'Searching…' : 'Search Audible'"></button>
+        </div>
+        <p class="err small" x-show="look.error" x-text="look.error"></p>
+        <div class="matches" x-show="look.results.length">
+          <template x-for="m in look.results" :key="m.asin">
+            <label class="match" :class="{ on: setup.asin === m.asin }">
+              <input type="radio" :value="m.asin" x-model="setup.asin">
+              <img :src="m.image" x-show="m.image" alt="">
+              <span class="match-main">
+                <b x-text="m.title"></b>
+                <span class="muted small" x-text="[m.authors, m.narrators && ('read by ' + m.narrators), (m.release_date || '').slice(0, 4)].filter(Boolean).join(' · ')"></span>
+              </span>
+              <span class="len" :class="lenClass(m)" x-text="lenLabel(m)"></span>
+            </label>
+          </template>
+        </div>
+        <p class="muted small" x-show="look.searched && !look.results.length && !look.error">No matches. Try a shorter title, or paste an ASIN below.</p>
+        <label class="inline small">Or paste an ASIN <input class="asin" x-model="setup.asin" placeholder="B0…"></label>
+      </div>
+
+      <div class="row-gap" x-show="setup.mode !== 'audible' && setup.mode !== 'tracks'">
+        <label class="inline">Number of chapters, if you know it
+          <input type="number" min="1" class="num" x-model="setup.expect" placeholder="optional">
+        </label>
+        <p class="muted small" x-show="setup.mode === 'smart' && !current.epub">Tip: put the book's EPUB in its folder for much better results.</p>
+      </div>
+
+      <div class="actions">
+        <button class="btn primary" @click="start()" :disabled="setup.mode === 'audible' && !setup.asin">Find chapters</button>
+        <button class="btn ghost" @click="manual()">Skip, add chapters by hand</button>
+      </div>
+    </div>
+
+    <!-- ---- Queued ---- -->
+    <div class="card working" x-show="current.status === 'queued'">
+      <div class="queue-mark" x-text="'#' + (current.queue_pos || '…')"></div>
+      <div class="grow">
+        <b>Waiting in line</b>
+        <span class="muted">Books run one at a time. This one starts when those ahead of it are done.</span>
+      </div>
+      <button class="btn ghost" @click="cancelQueued()">Take out of line</button>
+    </div>
+
+    <!-- ---- Working ---- -->
+    <div class="card working" x-show="current.status === 'working'">
+      <div class="spinner"></div>
+      <div class="grow">
+        <b x-text="current.progress?.stage || 'Starting…'"></b>
+        <span class="muted" x-text="current.progress?.msg"></span>
+        <div class="bar" :class="{ indeterminate: current.progress?.frac == null }">
+          <span :style="`width:${(current.progress?.frac || 0) * 100}%`"></span>
+        </div>
+        <p class="muted small">You can leave this screen. It keeps going while the app is open.</p>
+      </div>
+    </div>
+
+    <!-- ---- Review ---- -->
+    <template x-if="current.status === 'done'">
+    <div class="card done">
+      <div class="done-mark">✓</div>
+      <div class="grow">
+        <b>Finished.</b> <span x-text="chapters.length + ' chapters'"></span>, saved as
+        <b x-text="basename(current.output)"></b> in your Library.
+      </div>
+      <button class="btn ghost" @click="reveal(current.output)">Show in Finder</button>
+      <button class="btn" @click="openInBooks(current.output)">Open in Books</button>
+    </div>
+    </template>
+
+    <template x-if="current.status === 'review'">
+    <div class="review">
+      <div class="player card">
+        <audio x-ref="audio" :src="`/api/books/${current.id}/audio`" preload="metadata"
+               @timeupdate="now = $refs.audio.currentTime" @play="playing = true" @pause="playing = false"></audio>
+        <button class="btn round" @click="toggle()" :aria-label="playing ? 'Pause' : 'Play'">
+          <svg viewBox="0 0 24 24" x-show="!playing"><path d="M8 5v14l11-7z"/></svg>
+          <svg viewBox="0 0 24 24" x-show="playing"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+        </button>
+        <button class="btn ghost sm" @click="skip(-15)">−15s</button>
+        <button class="btn ghost sm" @click="skip(15)">+15s</button>
+        <span class="clock" x-text="hms(now, true)"></span>
+        <input type="range" class="scrub" min="0" :max="current.duration || 0" step="1"
+               :value="now" @input="seek(+$event.target.value)">
+        <span class="clock muted" x-text="hms(current.duration)"></span>
+        <select x-model.number="rate" @change="$refs.audio.playbackRate = rate" title="Playback speed">
+          <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+          <option value="1.75">1.75×</option><option value="2">2×</option>
+        </select>
+      </div>
+
+      <div class="toolbar">
+        <span>
+          <b x-text="chapters.length"></b> <span x-text="chapters.length === 1 ? 'chapter' : 'chapters'"></span>
+          <template x-if="flaggedCount">
+            <span>· <span class="flag-count" x-text="flaggedCount + ' to check'"></span></span>
+          </template>
+          <span class="muted small" x-show="saveState" x-text="saveState"></span>
+        </span>
+        <span class="toolbar-actions">
+          <label class="check"><input type="checkbox" x-model="onlyFlagged"> Flagged only</label>
+          <button class="btn ghost sm" @click="renumber()" title="Rename every chapter 'Chapter 1, 2, 3…' and keep part names">Renumber</button>
+          <button class="btn sm" @click="addAtNow()">+ Add chapter at <span x-text="hms(now)"></span></button>
+        </span>
+      </div>
+
+      <p class="note ok" x-show="current.fit && current.fit.asin">
+        Used Audible's chapter list (<span x-text="current.fit?.asin"></span>), shifted
+        <span x-text="(current.fit?.offset >= 0 ? '+' : '') + current.fit?.offset + ' s'"></span> to fit this file.
+        <span x-text="current.fit?.hits + ' of ' + current.fit?.total"></span> chapter starts line up with a pause.
+      </p>
+
+      <p class="note" x-show="(current.missing || []).length">
+        The EPUB has chapters it couldn't find in the audio:
+        <span x-text="(current.missing || []).join(', ')"></span>.
+        Play near where they should be and click <b>+ Add chapter</b>.
+      </p>
+
+      <div class="table card">
+        <template x-for="(c, i) in chapters" :key="c._k">
+          <div class="ch" x-show="!onlyFlagged || isFlagged(c)"
+               :class="{ flagged: isFlagged(c), playing: i === playingIndex }">
+            <span class="idx" x-text="i + 1"></span>
+            <button class="btn round sm" @click="playFrom(c)" title="Play from here">
+              <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            </button>
+            <input class="time" :value="hms(c.start, true)" @change="setTime(c, $event.target.value); $event.target.value = hms(c.start, true)">
+            <span class="nudge">
+              <button class="btn ghost xs" @click="nudge(c, -1)" title="1 second earlier">−1s</button>
+              <button class="btn ghost xs" @click="nudge(c, 1)" title="1 second later">+1s</button>
+            </span>
+            <input class="title" x-model="c.title" @input="dirty()">
+            <span class="conf" :class="'c-' + c.confidence" x-text="confLabel(c)" :title="c.evidence"></span>
+            <span class="evidence muted" x-text="c.evidence" :title="c.evidence"></span>
+            <span class="row-actions">
+              <button class="btn ghost xs" x-show="isFlagged(c)" @click="c.confidence = 'ok'; dirty()" title="Looks right">✓</button>
+              <button class="btn ghost xs danger" @click="remove(i)" title="Delete this chapter">✕</button>
+            </span>
+          </div>
+        </template>
+        <p class="empty" x-show="chapters.length === 0">No chapters yet. Play the book and click <b>+ Add chapter</b> at each chapter start.</p>
+      </div>
+
+      <div class="card finish">
+        <div class="finish-row">
+          <label class="check"><input type="checkbox" x-model="fin.books"> Open in Books when done</label>
+          <label class="check"><input type="checkbox" x-model="fin.move"> Move originals to <i>Originals</i></label>
+          <span class="grow"></span>
+          <button class="btn primary" @click="finish()" :disabled="finishing || chapters.length === 0"
+                  x-text="finishing ? 'Saving…' : 'Finish'"></button>
+        </div>
+      </div>
+    </div>
+    </template>
+  </section>
+  </template>
+
+  <!-- Reader (finished books) -->
+  <section class="reader" x-show="lib">
+    <header class="book-head">
+      <div>
+        <h1 x-text="lib?.title"></h1>
+        <p class="muted"><span x-text="lib?.author"></span><span x-show="lib?.author"> · </span><span x-text="hms(lib?.duration)"></span></p>
+      </div>
+      <div class="head-actions">
+        <button class="btn ghost" @click="reveal(lib.path)">Show in Finder</button>
+        <button class="btn" @click="openInBooks(lib.path)">Open in Books</button>
+      </div>
+    </header>
+
+    <div class="player card">
+      <audio x-ref="libaudio" :src="lib ? `/api/library/${encodeURIComponent(lib.name)}/audio` : ''" preload="metadata"
+             @loadedmetadata="libLoaded()" @timeupdate="libTick()" @play="playing = true" @pause="playing = false; savePos()"></audio>
+      <button class="btn round" @click="toggle()" :aria-label="playing ? 'Pause' : 'Play'">
+        <svg viewBox="0 0 24 24" x-show="!playing"><path d="M8 5v14l11-7z"/></svg>
+        <svg viewBox="0 0 24 24" x-show="playing"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+      </button>
+      <button class="btn ghost sm" @click="skip(-15)">−15s</button>
+      <button class="btn ghost sm" @click="skip(15)">+15s</button>
+      <span class="clock" x-text="hms(now)"></span>
+      <input type="range" class="scrub" min="0" :max="lib?.duration || 0" step="1" :value="now" @input="seek(+$event.target.value)">
+      <span class="clock muted" x-text="hms(lib?.duration)"></span>
+      <select x-model.number="rate" @change="audioEl().playbackRate = rate" title="Playback speed">
+        <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+        <option value="1.75">1.75×</option><option value="2">2×</option>
+      </select>
+    </div>
+
+    <div class="toolbar" x-show="lib && ((lib.chapters || []).length || lib.readalong)">
+      <select class="chapter-pick" x-show="(lib?.chapters || []).length" @change="seek(+$event.target.value); $event.target.value = ''">
+        <option value="" x-text="currentChapterTitle()"></option>
+        <template x-for="c in (lib?.chapters || [])"><option :value="c.start" x-text="c.title"></option></template>
+      </select>
+      <span class="toolbar-actions" x-show="lib?.readalong">
+        <button class="btn sm" x-show="!follow" @click="follow = true; scrollToCurrent()">Back to the audio</button>
+        <label class="check"><input type="checkbox" x-model="follow" @change="follow && scrollToCurrent()"> Follow along</label>
+        <button class="btn ghost sm" @click="fontSize = Math.max(14, fontSize - 1)" title="Smaller text">A−</button>
+        <button class="btn ghost sm" @click="fontSize = Math.min(26, fontSize + 1)" title="Larger text">A+</button>
+      </span>
+    </div>
+
+    <div class="pages card" x-ref="pages" x-show="lib?.readalong" :style="`--reader-size:${fontSize}px`"
+         @click="pageClick($event)" @wheel.passive="follow = false" @touchmove.passive="follow = false"></div>
+
+    <div class="card" x-show="lib && !lib.readalong">
+      <b>No read-along for this book.</b>
+      <p class="muted">Read-along is made when you find chapters with <b>Smart</b> and the book's EPUB is in its folder.
+      You can still listen here. Pick a chapter above to jump to it.</p>
+    </div>
+  </section>
+</main>
+
+<div class="modal-bg" x-show="batchOpen" x-transition.opacity @click.self="batchOpen = false" @keydown.escape.window="batchOpen = false">
+  <div class="modal card">
+    <h2>Process <span x-text="newCount"></span> new books</h2>
+    <p class="muted">They run one after another. Your Mac stays awake until they're done, and you'll get a notification at the end.</p>
+    <label>Chapters
+      <select x-model="batch.mode">
+        <option value="auto">Best for each book (keep good existing chapters, otherwise Smart)</option>
+        <option value="smart" :disabled="!state.whisper">Smart for every book</option>
+        <option value="fast">Fast for every book (no speech recognition)</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" x-model="batch.auto_finish"> Finish books automatically when nothing needs checking</label>
+    <label class="check" :class="{ dim: !batch.auto_finish }"><input type="checkbox" x-model="batch.open_in_books" :disabled="!batch.auto_finish"> …and open them in Books</label>
+    <label class="check" :class="{ dim: !batch.auto_finish }"><input type="checkbox" x-model="batch.move_originals" :disabled="!batch.auto_finish"> …and move their originals to <i>Originals</i></label>
+    <p class="muted small">Books with flagged chapters wait in the Inbox for you to review.</p>
+    <div class="actions">
+      <button class="btn primary" @click="runBatch()">Start</button>
+      <button class="btn ghost" @click="batchOpen = false">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" x-show="toast" x-transition x-text="toast"></div>
+</body>
+</html>

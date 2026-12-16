@@ -1,0 +1,42 @@
+# Builds "Audiobook Kit.app" on an Apple Silicon runner and attaches the .dmg to a
+# GitHub Release whenever you push a version tag (v1.0.0, v1.1.0, ...).
+# "Run workflow" on the Actions tab builds one without a release (download it from the run).
+name: Build Mac app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14          # Apple Silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build app and .dmg
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          bash packaging/build_app.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudiobookKit-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg
+          generate_release_notes: true
+          body: |
+            **Download `AudiobookKit-${{ github.ref_name }}.dmg` below** (Apple Silicon Macs, macOS 14 Sonoma or later).
+            Open it, drag Audiobook Kit to Applications, then see the README for the one-time "Open Anyway" step.

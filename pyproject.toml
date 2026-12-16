@@ -1,0 +1,28 @@
+[project]
+name = "audiobook-kit"
+version = "1.0.0"
+description = "A Mac app that turns MP3s into chaptered M4B audiobooks, with on-device chapter detection and read-along"
+license = { text = "MIT" }
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy", "rapidfuzz>=3", "certifi"]
+
+[project.optional-dependencies]
+mlx = ["mlx-whisper"]          # Apple Silicon (fast)
+cpu = ["faster-whisper"]       # anywhere
+app = ["flask>=3", "pywebview>=5"]  # the desktop app
+dev = ["pytest"]
+
+[project.scripts]
+abk = "abk.cli:main"
+abk-app = "abk.app:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["abk"]
+
+[tool.setuptools.package-data]
+abk = ["web/*"]
